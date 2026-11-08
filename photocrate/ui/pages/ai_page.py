@@ -165,8 +165,8 @@ class AiPage(Page):
         self.root.addLayout(mid, 1)
 
         self.grid.selection_changed.connect(lambda g: self.b_similar.setEnabled(len(g) == 1 and self._ready()))
-        ctx.library_changed.connect(self.refresh)
-        ctx.files_changed.connect(self.refresh)
+        ctx.library_changed.connect(self.refresh_if_shown)
+        ctx.files_changed.connect(self.refresh_if_shown)
 
     def on_show(self):
         self.refresh()

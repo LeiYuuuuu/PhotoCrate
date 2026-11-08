@@ -419,12 +419,13 @@ def shelves(lib, marks: Marks | None) -> list[AlbumShelf]:
 
     # 媒体类型
     media = AlbumShelf("media", _t("媒体类型与收藏"), "MEDIA")
+    ordered = newest_first(groups)          # 排一次；筛出来的子集仍然有序（以前每类各排一遍）
     for key, name, icon in MEDIA_KINDS:
         if key == "recent":
             gs = recent_added(groups)
         else:
             f = media_filter(key, marks)
-            gs = newest_first(g for g in groups if f(g))
+            gs = [g for g in ordered if f(g)]
         if gs or key == "favorite":
             media.albums.append(Album(f"media:{key}", _t(name), "", [g.gid for g in gs], _cover(gs), icon))
     if marks is not None and (marks.hidden or marks.has_password()):

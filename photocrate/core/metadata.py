@@ -326,56 +326,113 @@ class StayOpen:
 class ExifToolBackend(MetadataBackend):
     name = "exiftool"
     BATCH = 150
+    MAX_PROCS = 4
 
     def __init__(self, executable: str):
         self.executable = executable
-        self._et = StayOpen(
-            executable,
+        self._et = self._new_process()
+        self._extra: list[StayOpen] = []
+
+    def _new_process(self) -> StayOpen:
+        return StayOpen(
+            self.executable,
             # -charset filename=utf8：Windows 下中文文件名必需
             # QuickTimeUTC：HEIC/MOV 的 QuickTime 时间按 UTC 换算为本地时间
             ["-charset", "filename=utf8", "-api", "QuickTimeUTC=1", "-fast", "-m"],
         )
 
-    def _read_batch(self, batch: list[str]) -> list[dict[str, Any]]:
+    def _read_batch(self, batch: list[str], et: StayOpen | None = None) -> list[dict[str, Any]]:
         # 超时按文件数放宽（网络盘上的大 RAW 也够用）；超时后整批改为逐个读取
-        return self._et.execute_json(["-j", *[f"-{t}" for t in EXIFTOOL_TAGS], *batch], timeout=60 + 2 * len(batch))
+        return (et or self._et).execute_json(["-j", *[f"-{t}" for t in EXIFTOOL_TAGS], *batch],
+                                             timeout=60 + 2 * len(batch))
+
+    def _read_chunk(self, chunk: list[str], et: StayOpen | None = None) -> dict[str, dict[str, Any]]:
+        read = self._read_batch if et is None else (lambda b: self._read_batch(b, et))
+        # 常驻进程按“一行一个参数”读命令：文件名里的换行会变成额外的 ExifTool 参数（-if 能执行 Perl 代码），
+        # 这类文件（只有 Linux / macOS 上可能出现）不交给 ExifTool
+        batch = [p for p in chunk if not any(ord(c) < 32 for c in p)]
+        if len(batch) < len(chunk):
+            log.warning("跳过文件名含控制字符的文件（不交给 ExifTool）")
+        try:
+            results = read(batch) if batch else []
+        except Exception as e:
+            log.warning("ExifTool 批量读取失败，逐个重试：%s", e)
+            results = []
+            for p in batch:
+                try:
+                    results.extend(read([p]))
+                except Exception as e2:
+                    log.warning("ExifTool 读取失败 %s: %s", p, e2)
+        by_src = {}
+        for r in results:
+            src = r.get("SourceFile")
+            if src:
+                by_src[os.path.normcase(os.path.normpath(src))] = r
+        out = {}
+        for p in batch:
+            r = by_src.get(os.path.normcase(os.path.normpath(p)))
+            if r is not None:
+                out[p] = normalize_exiftool(r)
+        return out
+
+    def _procs(self, n_chunks: int) -> int:
+        """同时开几个 ExifTool。单个进程每张约 20 ms，冷扫描时它是最慢的一环；几个进程并行几乎线性加速。"""
+        return max(1, min(self.MAX_PROCS, n_chunks, (os.cpu_count() or 2) // 4))
 
     def read_many(self, paths, progress=None, cancel=None):
+        chunks = [paths[i:i + self.BATCH] for i in range(0, len(paths), self.BATCH)]
+        n = self._procs(len(chunks)) if len(chunks) >= 3 else 1
         out: dict[str, dict[str, Any]] = {}
-        for i in range(0, len(paths), self.BATCH):
-            if cancel is not None and cancel.is_set():
-                break
-            # 常驻进程按“一行一个参数”读命令：文件名里的换行会变成额外的 ExifTool 参数（-if 能执行 Perl 代码），
-            # 这类文件（只有 Linux / macOS 上可能出现）不交给 ExifTool
-            chunk = paths[i:i + self.BATCH]
-            batch = [p for p in chunk if not any(ord(c) < 32 for c in p)]
-            if len(batch) < len(chunk):
-                log.warning("跳过文件名含控制字符的文件（不交给 ExifTool）")
+        if n <= 1:
+            for chunk in chunks:
+                if cancel is not None and cancel.is_set():
+                    break
+                out.update(self._read_chunk(chunk))
+                if progress:
+                    progress(len(chunk))
+            return out
+        # 多个常驻进程各取一批；结果交回调用方线程，进度回调仍只在调用方线程里发生（扫描在回调里还要收像素结果）
+        import queue
+        while len(self._extra) < n - 1:
+            self._extra.append(self._new_process())
+        todo: "queue.SimpleQueue[list[str]]" = queue.SimpleQueue()
+        for chunk in chunks:
+            todo.put(chunk)
+        done: "queue.SimpleQueue[tuple[int, dict | None]]" = queue.SimpleQueue()
+
+        def work(et: StayOpen) -> None:
             try:
-                results = self._read_batch(batch) if batch else []
-            except Exception as e:
-                log.warning("ExifTool 批量读取失败，逐个重试：%s", e)
-                results = []
-                for p in batch:
+                while not (cancel is not None and cancel.is_set()):
                     try:
-                        results.extend(self._read_batch([p]))
-                    except Exception as e2:
-                        log.warning("ExifTool 读取失败 %s: %s", p, e2)
-            by_src = {}
-            for r in results:
-                src = r.get("SourceFile")
-                if src:
-                    by_src[os.path.normcase(os.path.normpath(src))] = r
-            for p in batch:
-                r = by_src.get(os.path.normcase(os.path.normpath(p)))
-                if r is not None:
-                    out[p] = normalize_exiftool(r)
+                        chunk = todo.get_nowait()
+                    except queue.Empty:
+                        break
+                    try:
+                        done.put((len(chunk), self._read_chunk(chunk, et)))
+                    except Exception as e:                 # _read_chunk 自己会兜住；这里只防意外
+                        log.warning("ExifTool 读取失败：%s", e)
+                        done.put((len(chunk), {}))
+            finally:
+                done.put((-1, None))                       # 这个线程结束了
+
+        threads = [threading.Thread(target=work, args=(et,), daemon=True, name="exiftool-read")
+                   for et in [self._et, *self._extra[:n - 1]]]
+        for t in threads:
+            t.start()
+        alive = len(threads)
+        while alive:
+            k, res = done.get()
+            if k < 0:
+                alive -= 1
+                continue
+            out.update(res)
             if progress:
-                progress(len(chunk))
+                progress(k)
         return out
 
     def close(self) -> None:
-        self._et.close()
+        for et in [self._et, *getattr(self, "_extra", [])]:
+            et.close()
 
 
 class FallbackBackend(MetadataBackend):

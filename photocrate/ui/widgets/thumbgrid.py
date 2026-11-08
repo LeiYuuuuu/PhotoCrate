@@ -4,11 +4,12 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from collections import OrderedDict
 
-from PySide6.QtCore import (QAbstractListModel, QModelIndex, QObject, QPoint, QRect, QRectF, QSize, Qt, QUrl,
-                            Signal)
-from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFontMetrics, QGuiApplication, QPainter,
+from PySide6.QtCore import (QAbstractListModel, QModelIndex, QObject, QPoint, QRect, QRectF, QRunnable, QSize, Qt,
+                            QThreadPool, QTimer, QUrl, Signal)
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFontMetrics, QGuiApplication, QImage, QPainter,
                            QPen, QPixmap, QPolygonF)
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QAbstractItemView, QListView, QMenu, QStyle, QStyledItemDelegate
@@ -23,28 +24,156 @@ GroupRole = Qt.ItemDataRole.UserRole + 1
 LabelRole = Qt.ItemDataRole.UserRole + 2     # 可选的显示覆盖：{"name": 文件名, "tag": 格式标签}
 
 
-class PixmapCache:
+class _ThumbJob(QRunnable):
+    """后台线程里解码一张缩略图（QImage 可以在任意线程读；QPixmap 只能在界面线程建）。"""
+
+    def __init__(self, cache: "PixmapCache", path: str):
+        super().__init__()
+        self.cache, self.path = cache, path
+        self.setAutoDelete(True)
+
+    def run(self) -> None:
+        if self.path not in self.cache._pending:      # 早就滚过去了：不用再读
+            return
+        img = QImage(self.path)
+        self.cache._bridge.ready.emit(self.path, img)
+
+
+class _Bridge(QObject):
+    ready = Signal(str, QImage)       # 从后台线程发出，排队回到界面线程
+
+
+class PixmapCache(QObject):
+    """缩略图（磁盘上的 360px JPG）→ QPixmap 的 LRU 缓存。
+
+    网格绘制时用 get(path, budget=True)：一帧里先同步解码，花掉约 BUDGET_MS 之后剩下的交给后台线程，
+    先画占位，读好了发 loaded 让网格重绘——快速拖动滚动条 / 跳到很久以前时不会每帧卡几百毫秒。
+    """
+    BUDGET_MS = 12.0
+    MAX_PENDING = 400
+    loaded = Signal()
+
     def __init__(self, cap: int = 900):
+        super().__init__()
         self.cap = cap
         self._d: OrderedDict[str, QPixmap] = OrderedDict()
+        self._bad: dict[str, float] = {}          # 读不出来的路径 → 时间（过一会儿再试，不必每帧都去碰磁盘）
+        self._pending: OrderedDict[str, None] = OrderedDict()
+        self._spent = 0.0
+        self._seq = 0
+        self._pool: QThreadPool | None = None
+        self._bridge = _Bridge()
+        self._bridge.ready.connect(self._on_ready)
+        self._notify: QTimer | None = None
+        self._checked_platform = False
 
-    def get(self, path: str | None) -> QPixmap | None:
+    def get(self, path: str | None, budget: bool = False) -> QPixmap | None:
         if not path:
             return None
         pm = self._d.get(path)
         if pm is not None:
             self._d.move_to_end(path)
             return pm
-        pm = QPixmap(path)
-        if pm.isNull():
+        bad = self._bad.get(path)
+        if bad is not None and time.monotonic() - bad < 10.0:
             return None
+        if budget and not self._checked_platform:
+            self._checked_platform = True
+            # 无界面模式（自动化测试截图）：照旧同步读，截图里不会只有占位
+            if ("BUDGET_MS" not in self.__dict__ and QGuiApplication.platformName() == "offscreen"
+                    and not os.environ.get("PHOTOCRATE_ASYNC_THUMBS")):
+                self.BUDGET_MS = float("inf")
+        if budget and self._spent >= self.BUDGET_MS:
+            self._request(path)
+            return None
+        t0 = time.perf_counter()
+        pm = QPixmap(path)
+        if budget:
+            if self._spent == 0.0:
+                QTimer.singleShot(0, self._reset_budget)      # 这一帧画完就清零
+            self._spent += (time.perf_counter() - t0) * 1000.0
+        return self._store(path, pm)
+
+    def _reset_budget(self) -> None:
+        self._spent = 0.0
+
+    def _store(self, path: str, pm: QPixmap) -> QPixmap | None:
+        if pm.isNull():
+            self._bad[path] = time.monotonic()
+            if len(self._bad) > 5000:
+                self._bad.clear()
+            return None
+        self._bad.pop(path, None)
         self._d[path] = pm
-        if len(self._d) > self.cap:
+        self._d.move_to_end(path)
+        while len(self._d) > self.cap:
             self._d.popitem(last=False)
         return pm
 
+    def _request(self, path: str) -> None:
+        if path in self._pending:
+            self._pending.move_to_end(path)
+            return
+        self._pending[path] = None
+        while len(self._pending) > self.MAX_PENDING:           # 太旧的请求丢掉（后台任务看到不在表里就直接跳过）
+            self._pending.popitem(last=False)
+        if self._pool is None:
+            self._pool = QThreadPool(self)
+            self._pool.setMaxThreadCount(max(1, min(4, (os.cpu_count() or 2) - 1)))
+        self._seq += 1
+        self._pool.start(_ThumbJob(self, path), self._seq)     # 优先级递增：最新请求的（当前屏幕上的）先读
+
+    def _on_ready(self, path: str, img: QImage) -> None:
+        if self._pending.pop(path, "gone") == "gone":
+            return
+        self._store(path, QPixmap.fromImage(img) if not img.isNull() else QPixmap())
+        if self._notify is None:
+            self._notify = QTimer(self)
+            self._notify.setSingleShot(True)
+            self._notify.setInterval(15)
+            self._notify.timeout.connect(self.loaded.emit)
+        if not self._notify.isActive():
+            self._notify.start()                                # 一批读好的合并成一次重绘
+
+    def wait_idle(self, ms: int = 3000) -> None:
+        """测试用：等后台读完并把结果收进缓存。"""
+        from PySide6.QtCore import QCoreApplication
+        end = time.monotonic() + ms / 1000
+        while self._pending and time.monotonic() < end:
+            QCoreApplication.processEvents()
+            time.sleep(0.005)
+        QCoreApplication.processEvents()
+
+    def clear(self) -> None:
+        self._d.clear()
+        self._bad.clear()
+        self._pending.clear()
+
 
 PIXMAPS = PixmapCache()
+
+
+class ScaledCache:
+    """缩略图按格子大小平滑缩放后的结果（悬停 / 选择每次重绘都要画，不必每次重新缩放）。"""
+
+    def __init__(self, cap: int = 600):
+        self.cap = cap
+        self._d: OrderedDict[tuple, QPixmap] = OrderedDict()
+
+    def get(self, path: str, pm: QPixmap, size: QSize) -> QPixmap:
+        key = (path, pm.cacheKey(), size.width(), size.height())
+        sc = self._d.get(key)
+        if sc is None:
+            sc = pm.scaled(size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self._d[key] = sc
+            while len(self._d) > self.cap:
+                self._d.popitem(last=False)
+        else:
+            self._d.move_to_end(key)
+        return sc
+
+
+SCALED = ScaledCache()
 
 
 class _Hooks(QObject):
@@ -222,9 +351,9 @@ class ThumbDelegate(QStyledItemDelegate):
         qp.fillRect(r, QColor(p.surface))
         img = QRect(r.left() + 6, r.top() + 6, r.width() - 12, r.width() - 12)
         qp.fillRect(img, QColor(p.surface2))
-        pm = PIXMAPS.get(g.thumb)
+        pm = PIXMAPS.get(g.thumb, budget=True)
         if pm is not None:
-            sc = pm.scaled(img.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            sc = SCALED.get(g.thumb, pm, img.size())
             x = img.left() + (img.width() - sc.width()) // 2
             y = img.top() + (img.height() - sc.height()) // 2
             qp.drawPixmap(x, y, sc)
@@ -361,6 +490,7 @@ class ThumbGrid(QListView):
         self.selectionModel().selectionChanged.connect(self._sel_changed)
         self.settings_snapshot: dict | None = None
         HOOKS.repaint.connect(self.viewport().update)
+        PIXMAPS.loaded.connect(self.viewport().update)
 
     def set_groups(self, groups: list, labels: dict | None = None) -> None:
         self.model_.set_groups(groups, labels)

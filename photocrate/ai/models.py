@@ -149,12 +149,19 @@ def download_size(model: str) -> int:
     return sum(FILES[f][1] for f in MODELS[model]["files"] + MODELS[model]["optional"] if file_path(f) is None)
 
 
+_ORT_OK: bool | None = None
+
+
 def onnxruntime_ok() -> bool:
-    try:
-        import onnxruntime  # noqa: F401
-        return True
-    except Exception:
-        return False
+    """能否导入 onnxruntime（第一次要半秒左右；结果记住，坏掉的安装也不必每次重试加载 DLL）。"""
+    global _ORT_OK
+    if _ORT_OK is None:
+        try:
+            import onnxruntime  # noqa: F401
+            _ORT_OK = True
+        except Exception:
+            _ORT_OK = False
+    return _ORT_OK
 
 
 def status_text(model: str) -> str:

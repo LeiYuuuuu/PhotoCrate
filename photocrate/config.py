@@ -26,10 +26,15 @@ def is_frozen() -> bool:
 
 
 def app_dir() -> Path:
-    """程序所在目录（打包后为 exe 所在目录）。"""
-    if is_frozen():
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent.parent
+    """程序所在目录（打包后为 exe 所在目录）。resolve() 在 Windows 上每次要几十毫秒，算一次就记住。"""
+    global _APP_DIR
+    if _APP_DIR is None:
+        _APP_DIR = (Path(sys.executable).resolve().parent if is_frozen()
+                    else Path(__file__).resolve().parent.parent)
+    return _APP_DIR
+
+
+_APP_DIR: Path | None = None
 
 
 def resource_dirs() -> list[Path]:

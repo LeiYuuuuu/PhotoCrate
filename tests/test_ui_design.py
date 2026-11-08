@@ -164,3 +164,41 @@ def test_native_pages_navigation_and_motion_preference(app, tmp_path, monkeypatc
     finally:
         window.close()
         motion.set_enabled(True)
+
+
+def test_hidden_pages_refresh_when_shown_not_on_every_library_change(app, tmp_path, monkeypatch):
+    """照片库变了：看不见的页面先不重算（几万张时每页几十到几百毫秒），切过去时显示的是最新数据。"""
+    monkeypatch.setenv("PHOTOCRATE_HOME", str(tmp_path))
+    from photocrate.bootstrap import bootstrap
+    from photocrate.config import Settings
+    from photocrate.core.library import Library
+    from photocrate.core.models import MemberFile, PhotoGroup
+    from photocrate.ops.journal import Journal
+    from photocrate.ui.context import AppContext
+    from photocrate.ui.main_window import MainWindow
+
+    settings = bootstrap(Settings(tmp_path / "settings.json"), load_user_plugins=False)
+    ctx = AppContext(settings, Library(settings), Journal(tmp_path / "journal.db"))
+    window = MainWindow(ctx)
+    try:
+        window.resize(1480, 920)
+        window.show()
+        app.processEvents()
+        overview = window.page("overview")
+        calls = []
+        real = overview.refresh
+        monkeypatch.setattr(overview, "refresh", lambda: (calls.append(1), real()))
+        ctx.library.groups = [PhotoGroup(i, [MemberFile(str(tmp_path / f"IMG_{i}.JPG"), "jpeg", 10, 20)],
+                                         str(tmp_path / f"IMG_{i}.JPG")) for i in range(3)]
+        window.go(0)
+        app.processEvents()
+        ctx.library_changed.emit()
+        ctx.files_changed.emit()
+        assert calls == [] and overview.c_total.value != "3"  # 「统计」页看不见：没算
+        window.go(window.page_ids.index("overview"))
+        assert calls and overview.c_total.value == "3"        # 切过去：按最新的照片库算
+        calls.clear()
+        ctx.library_changed.emit()
+        assert calls == [1]                                   # 正在看：照常立刻刷新
+    finally:
+        window.close()

@@ -155,3 +155,99 @@ def test_search_text_hits_only_for_results():
     assert sorted(r.gids) == [1, 2] and set(r.text_hits) == {1, 2}
     r = smart.search(None, None, "发票 东京", index=_Idx())
     assert not r.gids and not r.text_hits
+
+
+# ---------------------------------------------------------------------------
+# 缩略图缓存
+# ---------------------------------------------------------------------------
+
+def test_recomputing_an_analyzer_keeps_the_cached_thumbnail(tmp_path):
+    """只补算某个分析器（升级 / 新插件）时不能把缓存里的缩略图路径冲掉，否则下次启动全部重新解码。"""
+    from datetime import datetime
+    from test_culling import _library, _scene
+    from photocrate.analyzers.builtin import register_builtin
+    register_builtin()
+    src = tmp_path / "photos"
+    src.mkdir()
+    for i in range(3):
+        _scene(src / f"DSC{i:04d}.JPG", datetime(2026, 1, 2, 3, 4, i), seed=i)
+    lib = _library(tmp_path)
+    try:
+        rep = lib.scan([str(src)], True)
+        assert rep.pix_computed == 3
+        with lib.cache._lock:
+            lib.cache._db.execute("DELETE FROM pix WHERE analyzer='blur'")      # 相当于清晰度分析器升级了
+            lib.cache._db.commit()
+        rep = lib.scan([str(src)], True)
+        assert rep.pix_computed == 3 and all(g.thumb for g in lib.groups)
+        nul = lib.cache._db.execute("SELECT COUNT(*) FROM preview WHERE thumb IS NULL").fetchone()[0]
+        assert nul == 0
+        rep = lib.scan([str(src)], True)
+        assert rep.pix_computed == 0 and rep.pix_cached == 3
+    finally:
+        lib.close()
+
+
+# ---------------------------------------------------------------------------
+# ExifTool 多进程并行读取
+# ---------------------------------------------------------------------------
+
+@pytest.mark.skipif(not _exiftool(), reason="需要 ExifTool")
+def test_parallel_exiftool_reads_same_as_serial(tmp_path, monkeypatch):
+    from datetime import datetime
+    from test_timeplace import make_jpeg
+    from photocrate.core.metadata import ExifToolBackend
+    paths = [str(make_jpeg(tmp_path / f"IMG_{i:03d}.JPG", datetime(2026, 3, 1, 10, i % 60, i % 60)))
+             for i in range(60)]
+    paths.append(str(tmp_path / "missing.JPG"))
+    monkeypatch.setattr(ExifToolBackend, "BATCH", 8)
+    serial = ExifToolBackend(_exiftool())
+    monkeypatch.setattr(serial, "_procs", lambda n: 1)
+    par = ExifToolBackend(_exiftool())
+    monkeypatch.setattr(par, "_procs", lambda n: 3)
+    threads, counted = set(), []
+    try:
+        a = _within(120, lambda: serial.read_many(paths))
+        b = _within(120, lambda: par.read_many(
+            paths, progress=lambda n: (counted.append(n), threads.add(threading.current_thread().name))))
+        assert len(par._extra) == 2
+    finally:
+        serial.close()
+        par.close()
+    assert a == b and len(b) == 60
+    assert sum(counted) == len(paths)
+    assert len(threads) == 1 and "exiftool-read" not in threads       # 进度回调只在调用方线程里
+
+
+# ---------------------------------------------------------------------------
+# 缩略图后台读取
+# ---------------------------------------------------------------------------
+
+def test_pixmap_cache_defers_over_budget_and_skips_bad_paths(tmp_path):
+    from PIL import Image
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from photocrate.ui.widgets.thumbgrid import PixmapCache
+    files = []
+    for i in range(5):
+        p = tmp_path / f"t{i}.jpg"
+        Image.new("RGB", (36, 24), (40 * i, 80, 120)).save(p)
+        files.append(str(p))
+    c = PixmapCache()
+    c.BUDGET_MS = 0.0                                     # 一帧的预算用完：全部交给后台
+    c._spent = 1.0
+    got = []
+    c.loaded.connect(lambda: got.append(1))
+    assert all(c.get(f, budget=True) is None for f in files)
+    c.wait_idle()
+    QApplication.processEvents()
+    import time
+    end = time.monotonic() + 2
+    while not got and time.monotonic() < end:             # 合并重绘的定时器
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert got and all(c.get(f, budget=True).width() == 36 for f in files)
+    bad = str(tmp_path / "nope.jpg")
+    assert c.get(bad) is None and bad in c._bad
+    assert c.get(bad) is None                             # 记住了，不再每帧去读磁盘
+    assert c.get(files[0]) is not None                    # 不带预算：照旧同步读

@@ -147,8 +147,8 @@ class TravelPage(Page):
         self.b_add.clicked.connect(self.add_home)
         self.b_del.clicked.connect(self.del_home)
         self.b_guess.clicked.connect(self.guess_home)
-        ctx.library_changed.connect(self.refresh)
-        ctx.files_changed.connect(self.refresh)
+        ctx.library_changed.connect(self.refresh_if_shown)
+        ctx.files_changed.connect(self.refresh_if_shown)
         ctx.theme_changed.connect(lambda: self.map.set_provider(self._provider()))
         self._fill_homes()
 

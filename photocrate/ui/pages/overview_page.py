@@ -94,8 +94,8 @@ class OverviewPage(Page):
         scroll.setWidget(inner)
         self.root.addWidget(scroll, 1)
         self.timeline.clicked.connect(lambda ym: self._drill("month", ym))
-        ctx.library_changed.connect(self.refresh)
-        ctx.files_changed.connect(self.refresh)
+        ctx.library_changed.connect(self.refresh_if_shown)
+        ctx.files_changed.connect(self.refresh_if_shown)
         ctx.settings_changed.connect(lambda k: self.refresh() if k.startswith(("color_", "blur_")) else None)
 
     def on_show(self):

@@ -187,8 +187,8 @@ class CullingPage(Page):
         self.b_clear.clicked.connect(self.clear_marks)
         self.b_export.clicked.connect(self.export)
         self.b_dupe.clicked.connect(self.dedupe)
-        ctx.library_changed.connect(self.refresh)
-        ctx.files_changed.connect(self.refresh)
+        ctx.library_changed.connect(self.refresh_if_shown)
+        ctx.files_changed.connect(self.refresh_if_shown)
         ctx.ratings_changed.connect(self._ratings_changed)
 
     def on_show(self):

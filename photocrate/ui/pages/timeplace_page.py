@@ -397,8 +397,8 @@ class TimePlacePage(Page):
         self.b_shift.clicked.connect(self._preview_shift)
         self.b_shift_clear.clicked.connect(self._clear_shift)
         self.b_xmp.clicked.connect(self._write_xmp)
-        ctx.library_changed.connect(self.refresh)
-        ctx.files_changed.connect(self.refresh)
+        ctx.library_changed.connect(self.refresh_if_shown)
+        ctx.files_changed.connect(self.refresh_if_shown)
         self.refresh()
 
     # ---- 小工具 ----------------------------------------------------------

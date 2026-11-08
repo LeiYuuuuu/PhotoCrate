@@ -57,6 +57,10 @@ def run() -> int:
     ctx = AppContext(settings, library, journal)
     win = MainWindow(ctx)
     win.show()
+    # 导入 onnxruntime 要半秒左右：窗口出来后在后台先导入，照片库载入时界面线程就不用再等
+    import threading
+    from .ai import models
+    threading.Thread(target=models.onnxruntime_ok, name="warm-onnxruntime", daemon=True).start()
     code = app.exec()
     if getattr(win, "restart_requested", False):
         args = [sys.executable] + (sys.argv[1:] if getattr(sys, "frozen", False) or "__compiled__" in globals()

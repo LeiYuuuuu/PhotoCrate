@@ -44,7 +44,7 @@ class Card:
 
 def draw_cover(qp: QPainter, rect: QRectF, g, radius: float = 0.0) -> bool:
     """把照片的缩略图居中裁成 rect 的比例画上去。没有缩略图返回 False。"""
-    pm = PIXMAPS.get(getattr(g, "thumb", None)) if g is not None else None
+    pm = PIXMAPS.get(getattr(g, "thumb", None), budget=True) if g is not None else None
     if pm is None:
         return False
     pw, ph = pm.width(), pm.height()
@@ -86,6 +86,7 @@ class _SectionGrid(QAbstractScrollArea):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.verticalScrollBar().setSingleStep(40)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        PIXMAPS.loaded.connect(self.viewport().update)       # 后台读好的缩略图到了
 
     # 子类实现
     def _cell_size(self, avail: float) -> tuple[int, float, float]:

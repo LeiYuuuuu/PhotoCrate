@@ -110,8 +110,8 @@ class PeoplePage(Page):
         self._regroup.setInterval(350)
         self._regroup.timeout.connect(self._apply_thr)
         self.thr.valueChanged.connect(lambda _: self._regroup.start())
-        ctx.library_changed.connect(self.refresh)
-        ctx.files_changed.connect(self.refresh)
+        ctx.library_changed.connect(self.refresh_if_shown)
+        ctx.files_changed.connect(self.refresh_if_shown)
         self._cur = None
 
     def on_show(self):

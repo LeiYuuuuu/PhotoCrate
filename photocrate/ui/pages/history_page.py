@@ -121,7 +121,7 @@ class HistoryPage(Page):
         split.addWidget(op)
         split.setSizes([300, 400])
         self.root.addWidget(split, 1)
-        ctx.files_changed.connect(self.refresh)
+        ctx.files_changed.connect(self.refresh_if_shown)
         self._batches = []
         self.refresh()
 

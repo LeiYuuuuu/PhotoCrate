@@ -90,8 +90,12 @@ class FeatureCache:
                 )
             pv = res.get("preview")
             if pv:
+                # 只补算了分析器（缩略图早就有）时 res 里没有 thumb：保留原来的路径，
+                # 否则这一行的 thumb 被写成 NULL，下次启动全部照片要重新解码、重做缩略图
                 self._db.execute(
-                    "INSERT OR REPLACE INTO preview(sig, thumb, w, h, src) VALUES(?,?,?,?,?)",
+                    "INSERT INTO preview(sig, thumb, w, h, src) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(sig) DO UPDATE SET thumb=COALESCE(excluded.thumb, preview.thumb), "
+                    "w=excluded.w, h=excluded.h, src=excluded.src",
                     (sig, res.get("thumb"), pv.get("w"), pv.get("h"), pv.get("src")),
                 )
 

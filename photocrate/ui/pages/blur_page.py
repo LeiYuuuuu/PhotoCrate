@@ -112,8 +112,8 @@ class BlurPage(Page):
         self.spin.valueChanged.connect(self._spin_changed)
         for b in (self.f_all, self.f_blur, self.f_unk):
             b.toggled.connect(lambda on: on and self.refresh())
-        ctx.library_changed.connect(self.refresh)
-        ctx.files_changed.connect(self.refresh)
+        ctx.library_changed.connect(self.refresh_if_shown)
+        ctx.files_changed.connect(self.refresh_if_shown)
 
     def on_show(self):
         self.refresh()

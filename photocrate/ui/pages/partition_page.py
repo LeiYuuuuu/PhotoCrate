@@ -193,7 +193,7 @@ class PartitionPage(Page):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(160)
-        self._timer.timeout.connect(self.refresh)
+        self._timer.timeout.connect(self.refresh_if_shown)     # 看不见时不算（切回来 on_show 会再排一次）
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)

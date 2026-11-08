@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 import threading
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -188,9 +189,8 @@ def _crop(bgr: np.ndarray, pts: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 def norm(s: str) -> str:
-    import unicodedata
     s = unicodedata.normalize("NFKC", s or "").lower()
-    return "".join(ch for ch in s if not ch.isspace())
+    return "".join(s.split())          # split() 去掉的正好是 isspace() 的字符，比逐字判断快十几倍
 
 
 def full_text(lines: list[dict]) -> str:
