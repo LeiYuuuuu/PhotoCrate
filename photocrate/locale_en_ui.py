@@ -186,4 +186,12 @@ EN_UI = {
     '这个模型不支持看图，这次只发了文字。': "This model can't read images, so only the text was sent.",
     '请求失败。': 'The request failed.',
     'ChatGPT 返回的模型列表看不懂。': 'ChatGPT returned an unreadable model list.',
+    '本机调色模型': 'On-device retouch model',
+    '影匣自己训练的调色小模型，只会把修图要求变成滑块（找功能仍由本地助手回答）。先在 LM Studio 里加载 {0}，再启动本地服务器；也可以用其他 OpenAI 兼容的本机服务。':
+        "PhotoCrate's own small retouch model. It only turns editing requests into slider values (finding features is still "
+        "answered by the local assistant). Load {0} in LM Studio and start its local server, or use another OpenAI-compatible "
+        "server on this computer.",
+    '只发给这台电脑上的模型服务（只允许 127.0.0.1 / localhost）：你的问题和照片的统计数字。不联网。':
+        'Sent only to the model server on this computer (127.0.0.1 / localhost only): your question and the photo statistics. '
+        'Nothing goes online.',
 }

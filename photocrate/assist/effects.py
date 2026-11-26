@@ -63,7 +63,7 @@ AXES: list[Axis] = [
     Axis("bright", "更亮", "更暗", {"exposure": 0.45, "shadows": 12}, {"exposure": -0.45, "highlights": -12},
          "整体提亮，阴影多提一点免得暗部发闷", "整体压暗，高光多压一点保住亮部细节",
          adj_up=_w("亮 明亮 亮堂 敞亮 明快 亮一些 透亮些"), adj_down=_w("暗 暗沉 昏暗 深沉 黑一点"),
-         fix_up=_w("提亮 调亮 欠曝 太黑 黑乎乎 看不清 曝光不足 偏暗"), fix_down=_w("压暗 调暗 过亮 曝光过度 偏亮"),
+         fix_up=_w("提亮 调亮 欠曝 太黑 有点黑 有些黑 黑乎乎 看不清 曝光不足 偏暗"), fix_down=_w("压暗 调暗 过亮 有点亮 曝光过度 偏亮"),
          noun=_w("亮度 曝光 曝光度 明度")),
     Axis("contrast", "对比更强", "对比更弱", {"contrast": 25}, {"contrast": -25},
          "加大明暗反差，画面更有力", "减小明暗反差，画面更柔和平缓",
@@ -71,7 +71,7 @@ AXES: list[Axis] = [
          fix_up=_w("没层次 没有层次 平淡 太平 发闷 闷"), noun=_w("对比 对比度 反差 层次 层次感 立体感")),
     Axis("highlights", "压高光", "提高光", {"highlights": -40, "whites": -10}, {"highlights": 25},
          "压暗最亮的部分，找回天空、白衣服的细节", "提亮亮部，让高光更闪",
-         fix_up=_w("过曝 曝过了 天空发白 天空过曝 天空太亮 天空太白 天发白 死白 高光溢出 压高光 找回高光 亮部细节 高光细节 白得没细节"),
+         fix_up=_w("过曝 曝过了 天空发白 天空过曝 天空太亮 天空有点亮 天空有些亮 天空太白 天发白 死白 高光溢出 压高光 找回高光 亮部细节 高光细节 白得没细节"),
          noun=_w("高光 亮部 亮处 最亮的地方"), noun_sign=-1, noun_default=-1),
     Axis("shadows", "提暗部", "压暗部", {"shadows": 30, "blacks": 8}, {"shadows": -25, "blacks": -8},
          "提亮暗部，看清阴影里的细节", "压暗阴影，画面更沉稳、更有重量",
@@ -99,7 +99,7 @@ AXES: list[Axis] = [
          {"fade": 22, "clarity": -15, "contrast": -10},
          "压黑色色阶 + 清晰度 + 对比，去掉灰雾感", "抬黑场、降清晰度，做出空气感、朦胧感",
          adj_up=_w("通透 清透 透亮 干净 透 清爽"), adj_down=_w("朦胧 雾感 空气感 柔光感 梦幻 仙气 朦胧感"),
-         fix_up=_w("灰蒙蒙 发灰 太灰 很灰 灰了 雾蒙蒙 雾霾 去雾 不通透 脏 灰灰的 蒙了一层"), noun=_w("雾 薄雾 雾气"),
+         fix_up=_w("灰蒙蒙 发灰 太灰 很灰 有点灰 有些灰 灰了 雾蒙蒙 雾霾 去雾 不通透 脏 灰灰的 蒙了一层"), noun=_w("雾 薄雾 雾气"),
          noun_sign=-1, noun_default=-1),
     Axis("fade", "哑光褪色", "黑位更实", {"fade": 30, "contrast": -6}, {"blacks": -15, "contrast": 8},
          "抬起黑场（褪色），做胶片 / 哑光质感", "黑色压实，画面更扎实",
@@ -290,6 +290,16 @@ _STRONG = _w("非常 特别 超级 很 极其 极 大幅 强烈 十分 更加 �
 _COMPLAIN_PRE = _w("太 过于 太过 有点太 有些太 偏 过分")
 _NEGATE_PRE = _w("不要太 不要那么 不要 别太 别那么 别 不想太 不想 没那么 不那么 不用那么 不用太 少点")
 
+# “照片有点暗”“整体有些黄”说的是毛病，不是想要；前面有这些字才是想要（“想要有点暗的感觉”）
+_A_BIT = _w("有点 有点儿 有些 有一点 有一些 有那么点")
+_WANT = re.compile(r"(?:想|(?<![主重不])要|希望|(?<![起出下上])来|最好|喜欢|做出|变得|调得|弄得)(?!.*把)")
+# “脸有点黄”“皮肤看起来很红”：肤色的毛病，只动肤色，不动整张的色温。后面跟“一点”的是想要（“脸红一点”），不算
+_SKIN = re.compile(r"(?:人脸|脸上|脸色|脸部|脸|皮肤|肤色|面色)"
+                   r"(?P<how>(?:看着|看起来|看上去|显得|感觉|都|也|是|比较|有那么点|有点儿?|有些|有一[点些]|太过于?|过于|太|很|好|挺|蛮"
+                   r"|特别|非常|超级?|极其|偏|发|泛|别那么|别太|不要那么|不要太|没那么)+)"
+                   r"(?P<c>[黄红黑暗])(?!一点|一些|点|些)")
+_SKIN_AXIS = {"黄": ("skin_yellow", 1), "红": ("rosy", -1), "黑": ("shadows", 1), "暗": ("shadows", 1)}
+
 
 def _ends(s: str, words) -> str:
     for w in sorted(words, key=len, reverse=True):
@@ -353,6 +363,12 @@ def parse(text: str) -> list[Hit]:
     from .text import find_terms
     hits: list[Hit] = []
     consumed: list[tuple[int, int]] = []
+    for m in _SKIN.finditer(text):
+        aid, d = _SKIN_AXIS[m["c"]]
+        how = m["how"]
+        scale = 0.6 if any(x in how for x in _MILD + ("别太", "别那么")) else 1.5 if any(x in how for x in _STRONG) else 1.0
+        hits.append(Hit("axis", AXIS_BY_ID[aid], d, scale, m.group(), m.span(), True))
+        consumed.append(m.span())
     for i, j, w in find_terms(text, VOCAB):
         if any(a <= i and j <= b for a, b in consumed):
             continue
@@ -373,7 +389,10 @@ def parse(text: str) -> list[Hit]:
             if comp == "偏" and _starts(suf, _MILD + ("一点", "些")):
                 comp = ""                                   # “偏暖一点” 是想要，不是抱怨
             after = _starts(suf, ("过头", "过了", "过度", "太多了"))
-            if neg or comp or after:
+            bit = _ends(pre, _A_BIT)
+            if bit and _WANT.search(text[:i].split(" ")[-1]):
+                bit = ""                                    # “想要有点暗的感觉”
+            if neg or comp or after or bit:
                 d, complaint = -sign, True
                 if after:
                     consumed.append((j, j + len(after)))
@@ -391,7 +410,7 @@ def parse(text: str) -> list[Hit]:
         if complaint:
             scale *= 0.75
         hits.append(Hit("axis", axis, d, scale, w, (i, j), complaint))
-    return hits
+    return sorted(hits, key=lambda h: h.span)
 
 
 # ---------------------------------------------------------------------------

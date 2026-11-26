@@ -154,7 +154,32 @@ LOOK = [
     ("降低一下高光", [("highlights", -1)]),
     ("提高高光", [("highlights", 1)]),
     ("曝光+0.5 色温-20", [("exposure", 1), ("temp", -1)]),
+    # “有点 / 有些 X”是毛病，要往反方向调
+    ("照片有点暗", [("exposure", 1)]),
+    ("照片看起来有点暗", [("exposure", 1)]),
+    ("拍出来有些暗", [("exposure", 1)]),
+    ("主要问题是有点暗", [("exposure", 1)]),
+    ("有点亮", [("exposure", -1)]),
+    ("天空有点亮", [("highlights", -1)]),
+    ("整体有点黄", [("temp", -1)]),
+    ("画面有些冷", [("temp", 1)]),
+    ("颜色有点淡", [("vibrance", 1)]),
+    ("有点灰", [("clarity", 1)]),
+    ("想要有点暗的感觉", [("exposure", -1)]),
+    ("希望有点暖", [("temp", 1)]),
+    ("暗一点", [("exposure", -1)]),
+    ("人脸有点暗", [("shadows", 1)]),
 ]
+
+
+@pytest.mark.parametrize("q,band", [
+    ("脸有点黄", "orange"), ("皮肤有点发黄", "orange"), ("脸色有点黄", "orange"), ("皮肤偏黄", "orange"),
+    ("皮肤看起来很黄", "orange"), ("让脸别那么黄", "orange"), ("脸有点红", "red"), ("皮肤特别红", "red")])
+def test_skin_complaint(q, band):
+    """说的是肤色：那个颜色的饱和度降下来，整张的色温、色调不动。"""
+    p = A.ask(q, None, 1).plan.params
+    assert p["temp"] == 0 and p["tint"] == 0, q
+    assert p["hsl"][band][1] < 0, q
 
 
 def _sign(plan, key):
@@ -273,3 +298,18 @@ def test_diagnose():
     assert a.kind == "diagnose"
     gray = analyze(_img(0.12, noise=0.04))
     assert compose([], [], gray) is None
+
+
+def test_diagnose_leaves_good_photos_alone():
+    """好照片的“灰估计”能偏出几十（红砖墙、草地），不能据此乱调色温色调；真的很黄才动。"""
+    from photocrate.assist.photo import PhotoStats
+    ok = dict(mean=0.43, p1=0.11, p99=0.9, hi_clip=0.0, lo_clip=0.0, sat=0.29, tint_fix=0.0, neutral=0.6)
+    for temp, tint in ((-40, 50), (30, -40), (-68, 95), (0, 100)):
+        assert diagnose(PhotoStats(**{**ok, "temp_fix": temp, "tint_fix": tint})) is None
+    very_warm = diagnose(PhotoStats(**{**ok, "temp_fix": -95}))
+    assert very_warm is not None and very_warm.params["temp"] < 0
+    # 夜景、深色主体：平均暗但最亮处够亮，不算欠曝
+    night = diagnose(PhotoStats(**{**ok, "mean": 0.2, "p99": 0.95, "temp_fix": 0.0}))
+    assert night is None
+    dim = diagnose(PhotoStats(**{**ok, "mean": 0.25, "p99": 0.55, "temp_fix": 0.0}))
+    assert 0.3 < dim.params["exposure"] < 1.4

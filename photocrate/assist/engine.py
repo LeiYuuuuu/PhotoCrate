@@ -250,58 +250,68 @@ def compose(hits: list[effects.Hit], explicit=(), st: PhotoStats | None = None) 
 
 
 def diagnose(st: PhotoStats) -> Plan | None:
-    """看直方图找问题，给一组修正参数。"""
+    """看直方图找问题，给一组修正参数。
+
+    宁可少改：好照片的统计数字本身就差得很远（红砖墙、草地的“灰估计”能偏出几十），
+    只有明显超出正常范围才动；看着像但拿不准的（偏色、颜色很浓）只提醒，不给参数。
+    阈值用柯达测试图里的 12 张调、另外 12 张验证（tools/retouch_eval）。
+    """
+    import math
     p = adjust.default_params()
     lines: list[Line] = []
     found: list[str] = []
+    notes: list[str] = []
 
     def put(key, v, why):
         p[key] = _clamp(key, float(p[key]) + v)
         lines.append(Line(key, _GROUP_OF.get(key, ""), adjust.SLIDERS[key][0], _fmt(key, p[key]), why))
 
-    if st.mean < 0.28 and st.p99 < 0.9:
-        import math
-        ev = min(1.5, max(0.3, math.log2(0.42 / max(st.mean, 0.02))))
-        found.append(f"整体偏暗（平均亮度 {st.mean:.0%}）")
-        put("exposure", round(ev, 2), "欠曝：把平均亮度拉回 40% 左右")
-        put("shadows", 20, "顺便提一点暗部")
-    elif st.mean > 0.7:
-        found.append(f"整体偏亮（平均亮度 {st.mean:.0%}）")
-        put("exposure", -0.4, "过亮：整体压一点")
-    if st.hi_clip > 0.02:
+    def level(key, v, why):
+        p[key] = float(v)
+        lines.append(Line(key, "色阶", adjust.SLIDERS[key][0], f"{v:.0f}", why))
+
+    dark = st.mean < 0.38 and st.p99 < 0.73                     # 连最亮的地方都不亮才算欠曝，夜景、深色主体不算
+    if dark:
+        found.append(f"整体偏暗（平均亮度 {st.mean:.0%}，最亮处只到 {st.p99:.0%}）")
+        put("exposure", round(min(1.4, max(0.25, 1.6 * math.log2(0.9 / max(st.p99, 0.1)) - 0.3)), 2), "欠曝：把亮部往白拉回一些")
+        if st.mean < 0.25:
+            put("shadows", 15, "顺便提一点暗部")
+    elif st.hi_clip > 0.1 and st.mean > 0.55:
+        found.append(f"整体偏亮（平均亮度 {st.mean:.0%}，{st.hi_clip:.0%} 接近纯白）")
+        put("exposure", -0.35, "过亮：整体压一点")
+    if st.hi_clip > 0.05:
         found.append(f"{st.hi_clip:.1%} 的地方已经接近纯白")
-        put("highlights", -45, "压高光，找回亮部细节（已经纯白的找不回来）")
+        put("highlights", -30, "压高光，找回亮部细节（已经纯白的找不回来）")
     if st.lo_clip > 0.06:
         found.append(f"{st.lo_clip:.1%} 的地方接近纯黑")
         put("shadows", 30, "提阴影，救回暗部细节")
-    if st.spread < 0.6:
-        found.append(f"明暗范围窄（{st.p1:.0%}–{st.p99:.0%}），画面发灰")
-        lo = round(min(40.0, st.p1 * 255 * 0.8))
-        hi = round(max(215.0, 255 - (1 - st.p99) * 255 * 0.8))
-        if lo > 2:
-            p["lv_lo"] = lo
-            lines.append(Line("lv_lo", "色阶", adjust.SLIDERS["lv_lo"][0], f"{lo:.0f}", "把最暗处拉到接近黑"))
-        if hi < 253:
-            p["lv_hi"] = hi
-            lines.append(Line("lv_hi", "色阶", adjust.SLIDERS["lv_hi"][0], f"{hi:.0f}", "把最亮处拉到接近白"))
-        put("contrast", 12, "再加一点对比")
-    if st.neutral > 0.05 and not st.mono:
-        if abs(st.temp_fix) > 12:
-            found.append("可能偏暖（发黄）" if st.temp_fix < 0 else "可能偏冷（发蓝）")
-            put("temp", round(st.temp_fix * 0.7), "按画面里接近灰白的地方估计的白平衡（如果是故意的暖调 / 冷调就不用改）")
-        if abs(st.tint_fix) > 10:
-            found.append("可能偏绿" if st.tint_fix > 0 else "可能偏紫红")
-            put("tint", round(st.tint_fix * 0.7), "按接近灰白的地方估计的色调偏差")
+    if not dark and st.p1 > 0.15 and st.p99 < 0.92:
+        found.append(f"最暗处只到 {st.p1:.0%}，画面发灰")
+        put("contrast", 22, "加对比，去掉灰雾感")
+        put("blacks", -15, "黑色压实一点")
+        if st.spread < 0.45:                                    # 明暗挤得很窄（雾霾、逆光发灰）才动色阶
+            lo, hi = round(min(40.0, (st.p1 - 0.1) * 255)), round(max(215.0, 255 - (0.92 - st.p99) * 255))
+            if lo > 2:
+                level("lv_lo", lo, "把最暗处拉到接近黑")
+            if hi < 253:
+                level("lv_hi", hi, "把最亮处拉到接近白")
+    if st.neutral > 0.15 and not st.mono:
+        if abs(st.temp_fix) > 80:
+            found.append("偏暖（发黄）" if st.temp_fix < 0 else "偏冷（发蓝）")
+            put("temp", round((st.temp_fix - math.copysign(60, st.temp_fix)) * 0.7), "按画面里接近灰白的地方估计的白平衡（故意的暖调 / 冷调就不用改）")
+        elif abs(st.temp_fix) > 45:
+            notes.append("接近灰白的地方有点{}，但也可能是本来的颜色，没有动色温；白色的东西看着不对就说“{}”。".format(
+                *(("偏暖", "太黄了") if st.temp_fix < 0 else ("偏冷", "太蓝了"))))
     if not st.mono:
-        if st.sat < 0.12:
+        if st.sat < 0.13:
             found.append(f"颜色偏淡（平均饱和度 {st.sat:.0%}）")
-            put("vibrance", 25, "自然饱和度：先加不够鲜艳的颜色")
-        elif st.sat > 0.5:
-            found.append(f"颜色很浓（平均饱和度 {st.sat:.0%}）")
-            put("saturation", -12, "收一点饱和度，免得颜色溢出")
+            put("vibrance", 35, "自然饱和度：先加不够鲜艳的颜色")
+            put("saturation", 12, "整体再加一点")
+        elif st.sat > 0.55:
+            notes.append(f"颜色很浓（平均饱和度 {st.sat:.0%}），觉得艳就说“颜色淡一点”。")
     if not lines:
         return None
-    return Plan("修正：" + "、".join(found), p, lines, [], "", all(l.key in QUICK_KEYS for l in lines))
+    return Plan("修正：" + "、".join(found), p, lines, notes, "", all(l.key in QUICK_KEYS for l in lines))
 
 
 # ---------------------------------------------------------------------------

@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("PHOTOCRATE_HOME", tempfile.mkdtemp(prefix="pc_test_home_"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import fake_llm  # noqa: E402
 from fake_llm import Server  # noqa: E402
 from photocrate.assist import llm, secrets  # noqa: E402
 from photocrate.assist.engine import Assistant  # noqa: E402
@@ -48,7 +49,7 @@ def test_prompt_and_schema_cover_knowledge_base():
     assert llm.system_prompt() is sp                    # 固定不变，服务商才能缓存
 
 
-@pytest.mark.parametrize("pid", [p.id for p in llm.PROVIDERS])
+@pytest.mark.parametrize("pid", [p.id for p in llm.PROVIDERS if not p.local])
 def test_each_provider_roundtrip(srv, pid):
     srv.requests.clear()
     local = Assistant().ask("太灰了想通透")
@@ -114,6 +115,64 @@ def test_timeout_and_unreachable(srv):
 
 def test_list_models(srv):
     assert llm.list_models("openai", "k", srv.base) == ["model-a", "model-b"]
+
+
+# ---- 本机调色模型（影匣自己训练的小模型，LM Studio 等本机服务加载）----
+
+def test_retouch_prompt_and_request(srv):
+    srv.requests.clear()
+    srv.reply = {"reply": "更亮", "features": [], "params": [{"key": "exposure", "value": 0.27, "why": ""}], "steps": []}
+    try:
+        a = llm.ask(_cfg("retouch", "retouch-2b-v4", srv), "", "稍微亮一点", Assistant().ask("稍微亮一点"), None, 1,
+                    [("上一轮", "曝光 +0.27")], image=b"\xff\xd8fakejpeg")
+    finally:
+        srv.reply = dict(fake_llm.REPLY)
+    req = srv.requests[-1]
+    body, h = req["body"], {k.lower(): v for k, v in req["headers"].items()}
+    assert req["path"] == "/v1/chat/completions" and "authorization" not in h          # 不要 Key
+    assert body["messages"] == [{"role": "system", "content": llm.RETOUCH_SYSTEM},
+                                {"role": "user", "content": "要求：稍微亮一点"}]       # 和训练时一模一样：不带初稿、历史和图
+    assert body["temperature"] == 0 and body["repeat_penalty"] == 1.0 and body["reasoning_effort"] == "none"
+    assert "response_format" not in body
+    assert a.source == "本机调色模型 · retouch-2b-v4" and a.plan.params["exposure"] == pytest.approx(0.27)
+
+
+def test_retouch_user_prompt_with_stats():
+    from types import SimpleNamespace
+    st = SimpleNamespace(mean=0.41, p1=0.02, p99=0.97, hi_clip=0.012, lo_clip=0.004, sat=0.33, temp_fix=-12.4, tint_fix=3.2)
+    assert llm.retouch_user("更暖", st) == ("照片统计：平均亮度 41%，最暗 1% 2%，最亮 99% 97%，近白 1.2%，近黑 0.4%，饱和度 33%，"
+                                           "灰平衡估计 色温 -12 色调 +3\n要求：更暖")
+
+
+def test_retouch_routing(srv):
+    eng, cfg = Assistant(), _cfg("retouch", "m", srv)
+    srv.requests.clear()
+    for q in ("你好", "这张照片怎么修"):                    # 打招呼、看直方图修照片：本地助手答，不发请求
+        assert llm.ask(cfg, "", q, eng.ask(q), None, 1).kind in ("greet", "diagnose")
+    assert not srv.requests
+    srv.reply = {"reply": "这是功能问题", "features": ["curves"], "params": [], "steps": []}
+    try:
+        local = eng.ask("曲线在哪")                         # 找功能：模型没给参数和步骤，用本地知识库的回答
+        assert llm.ask(cfg, "", "曲线在哪", local, None, 1) is local
+        srv.reply = {"reply": "要先选出那一部分再调", "features": ["select_subject", "mask"], "params": [],
+                     "steps": ["选择主体", "新建调整图层"]}
+        a = llm.ask(cfg, "", "只把背景变暗", eng.ask("只把背景变暗"), None, 1)
+        assert a.kind == "llm" and a.recipes                # 局部做法用模型的
+    finally:
+        srv.reply = dict(fake_llm.REPLY)
+
+
+def test_retouch_only_talks_to_this_computer():
+    for url in ("http://example.com/v1", "http://192.168.1.5:1234/v1", "https://127.0.0.1.evil.com/v1", "not a url"):
+        with pytest.raises(llm.LLMError) as e:
+            llm.complete("retouch", "m", "", "s", "u", base=url)
+        assert "这台电脑" in str(e.value)
+        with pytest.raises(llm.LLMError):
+            llm.list_models("retouch", "", url)
+    for url in ("http://127.0.0.1:9/v1", "http://localhost:9/v1"):     # 本机地址放行；没开服务时提示去 LM Studio
+        with pytest.raises(llm.LLMError) as e:
+            llm.complete("retouch", "m", "", "s", "u", base=url, timeout=2)
+        assert "LM Studio" in str(e.value)
 
 
 def test_parse_and_ground_edge_cases():

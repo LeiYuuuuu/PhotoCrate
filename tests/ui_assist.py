@@ -151,9 +151,11 @@ def main(out: str, theme_name: str = "light") -> int:
         yield 200
         plan = last_plan()
         keys = [ln.key for ln in plan.lines]
-        assert "lv_lo" in keys and "temp" in keys and plan.params["temp"] < 0, plan.lines
+        # 这张图只是轻度偏暖：保守的诊断只提一句、不动色温（可能是故意的暖调），重度偏色才改
+        assert "lv_lo" in keys and "temp" not in keys, plan.lines
+        assert "偏暖" in panel.view.toPlainText() and "没有动色温" in panel.view.toPlainText()
         shot("assist_05_diagnose")
-        log("诊断：发现发灰（拉黑场 / 白场）和偏暖（色温 " + f"{plan.params['temp']:.0f}）")
+        log("诊断：发现发灰（拉黑场 / 白场）；轻度偏暖只提示、不改色温")
 
         # ---- 调色方案：按这张照片收放，应用为调整图层 ----
         panel.ask("太灰了，想通透一些")
@@ -225,6 +227,41 @@ def main(out: str, theme_name: str = "light") -> int:
             assert "没有回答成功" in text and "API Key 无效" in text and "先看本地助手的回答" in text, text[-400:]
             shot("assist_09_llm_fallback", panel)
             log("大模型失败（Key 无效）时显示原因，并退回本地回答")
+
+            # ---- 本机调色模型：假服务器扮演 LM Studio ----
+            dlg = LLMDialog(win, s)
+            dlg.show()
+            yield 100
+            dlg.provider.setCurrentIndex(dlg.provider.findData("retouch"))
+            yield 50
+            assert not dlg.key.isVisible() and not dlg.key_label.isVisible()       # 不要 Key
+            assert not dlg.send_image.isVisible() and "这台电脑" in dlg.privacy.text()
+            assert dlg.model.currentText() == "retouch-2b-v4" and "LM Studio" in dlg.key_hint.text()
+            dlg.base.setText(srv.base)
+            shot("assist_09b_retouch_settings", dlg)
+            dlg._save()
+            yield 100
+            panel.cfg = llm.load_config(s)
+            srv.reply = {"reply": "更亮", "features": [], "params": [{"key": "exposure", "value": 0.27, "why": ""}], "steps": []}
+            n_req = len(srv.requests)
+            panel.ask("稍微亮一点")
+            for _ in range(100):
+                if panel._job is None:
+                    break
+                yield 100
+            body = srv.requests[-1]["body"]
+            assert len(srv.requests) == n_req + 1 and body["messages"][0]["content"] == llm.RETOUCH_SYSTEM
+            assert isinstance(body["messages"][1]["content"], str)                # 没有附带缩略图
+            assert panel.plans[-1].params["exposure"] == 0.27
+            text = panel.view.toPlainText()
+            assert "本机调色模型 · retouch-2b-v4" in text, text[-400:]
+            shot("assist_09c_retouch_answer", panel)
+            import fake_llm
+            srv.reply = dict(fake_llm.REPLY)
+            s.set("assistant_llm", {"provider": "claude", "models": {"claude": "claude-opus-5-5"},     # 后面按 Claude 接着测
+                                    "base_urls": {"claude": srv.base}, "send_image": True})
+            panel.cfg = llm.load_config(s)
+            log("本机调色模型：设置界面不要 Key、不发图；提问只用训练时的提示词，参数进方案")
 
             # ---- 订阅：用假的客户端状态走一遍设置界面和提问 ----
             from photocrate.assist import clients

@@ -1,4 +1,4 @@
-"""小匣助手的大模型设置：选服务商（本地 / Claude / DeepSeek / GPT / Grok / Kimi）、连接方式（API Key / 订阅 / ChatGPT 账号）、
+"""小匣助手的大模型设置：选服务商（本地 / Claude / DeepSeek / GPT / Grok / Kimi / 本机调色模型）、连接方式（API Key / 订阅 / ChatGPT 账号）、
 模型、接口地址或客户端路径、是否附带缩略图。
 
 网络请求都在后台线程（Job）里做，界面不卡。Key 存在 assist/secrets.py 管的单独文件里（Windows 上 DPAPI 加密）。
@@ -95,7 +95,7 @@ def label(cfg: dict) -> str:
         return f"ChatGPT plan · {chatgpt.model_of(cfg)}"
     if llm.uses_subscription(cfg, pid):
         return _t("{0} 订阅 · {1}", llm.BY_PID[pid].name, clients.model_of(cfg, pid))
-    return f"{llm.BY_PID[pid].name} · {llm.model_of(cfg, pid)}"
+    return f"{_t(llm.BY_PID[pid].name)} · {llm.model_of(cfg, pid)}"
 
 
 class LLMDialog(_Base):
@@ -137,7 +137,7 @@ class LLMDialog(_Base):
         self.provider = QComboBox()
         self.provider.addItem(_t("本地（不联网）"), "local")
         for pv in llm.PROVIDERS:
-            self.provider.addItem(pv.name, pv.id)
+            self.provider.addItem(_t(pv.name), pv.id)
         g.addWidget(self.provider, 0, 1, 1, 2)
 
         self.auth_label = QLabel(_t("连接方式"))
@@ -330,16 +330,18 @@ class LLMDialog(_Base):
             self._status_job = None
         pid, sub, cg = self._pid, self._sub, self._cg
         on = pid in llm.BY_PID
+        here = on and llm.BY_PID[pid].local                 # 本机模型：不要 Key，不发图（它只学过文字）
         for w in (self.key, self.b_clear_key, self.model, self.b_refresh, self.base, self.send_image, self.b_test):
             w.setEnabled(on)
+        self.send_image.setVisible(not here)
         self.key_label.setText(_t("客户端") if sub else "API Key")
-        self.key_label.setVisible(not cg)
+        self.key_label.setVisible(not cg and not here)
         self.base_label.setText(_t("客户端路径") if sub else _t("接口地址"))
         self.b_refresh.setToolTip(_t("重新检查客户端的登录状态，并更新模型列表") if sub else _t("从服务商获取可用的模型列表"))
         if cg:
             self.b_refresh.setToolTip(_t("向 ChatGPT 查询这个账号能用的模型"))
         for w in (self.key, self.b_clear_key):
-            w.setVisible(not sub and not cg)
+            w.setVisible(not sub and not cg and not here)
         for w in (self.client_state, self.b_login):
             w.setVisible(sub)
         self.cg_box.setVisible(cg)
@@ -362,6 +364,14 @@ class LLMDialog(_Base):
             return
         if sub:
             self._load_client(pid)
+            return
+        if here:
+            self.key_hint.setText(_t("影匣自己训练的调色小模型，只会把修图要求变成滑块（找功能仍由本地助手回答）。"
+                                     "先在 LM Studio 里加载 {0}，再启动本地服务器；也可以用其他 OpenAI 兼容的本机服务。", pv.models[0]))
+            self._fill_models(pv.models, self.cfg["models"].get(pid) or pv.models[0])
+            self.base.setPlaceholderText(pv.base)
+            self.base.setText(self.cfg["base_urls"].get(pid, ""))
+            self.privacy.setText(_t("只发给这台电脑上的模型服务（只允许 127.0.0.1 / localhost）：你的问题和照片的统计数字。不联网。"))
             return
         src = "saved" if pid in self.new_keys else secrets.key_source(pid)
         self.key.setPlaceholderText({"saved": _t("已保存（不显示）"), "env": _t("使用环境变量 {0}", secrets.ENV[pid])}
@@ -641,6 +651,12 @@ class LLMDialog(_Base):
         def fn():
             import time
             t0 = time.monotonic()
+            if llm.BY_PID[pid].local:
+                text, _notes = llm.complete(pid, model, "", llm.RETOUCH_SYSTEM, llm.retouch_user("稍微亮一点", None), None, base, 120)
+                a = llm.ground(llm.parse_json(text), name)
+                if a.plan is not None:
+                    a.intro = "、".join(f"{l.label} {l.value}" for l in a.plan.lines[:3])
+                return time.monotonic() - t0, a
             user = llm.user_prompt("曲线在哪？", None, None, 1)
             if cg:
                 text, _notes = chatgpt.complete(model, llm.system_prompt(), user)

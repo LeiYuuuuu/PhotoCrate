@@ -231,12 +231,12 @@ class AssistantPanel(QFrame):
             self._refresh()
             return
         image = None
-        if self.cfg.get("send_image") and mode == 1 and self._editor() is not None:
+        if self.cfg.get("send_image") and mode == 1 and self._editor() is not None and not llm.BY_PID[pid].local:
             try:
                 image = thumbnail_jpeg(self._editor().canvas.display_rgba())
             except Exception:
                 image = None
-        name = llm.BY_PID[pid].name
+        name = _t(llm.BY_PID[pid].name)
         self._html.append(f"<p style='color:{p.ink3}'>{_t('正在问 {0}…', name)}"
                           f"{_t('（附带了缩略图）') if image else ''}</p>")
         slot = len(self._html) - 1
