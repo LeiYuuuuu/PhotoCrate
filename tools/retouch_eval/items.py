@@ -168,13 +168,15 @@ INS 风 = contrast-|black+
 
 
 def load(which: str = "dev") -> list[tuple[str, str, list[str]]]:
-    """dev：本文件的 147 题（看过错题，只能当开发集）；heldout：items_heldout（也看过了）；heldout2：items_heldout2（第三轮评分后看错题）；heldout3：items_heldout3。"""
+    """dev：本文件的 147 题（看过错题，只能当开发集）；heldout：items_heldout（也看过了）；heldout2：items_heldout2（第三轮评分后看错题）；heldout3：items_heldout3；heldout4：items_heldout4（第五轮前写，封存）。"""
     if which == "heldout":
         from items_heldout import RAW as raw
     elif which == "heldout2":
         from items_heldout2 import RAW as raw
     elif which == "heldout3":
         from items_heldout3 import RAW as raw
+    elif which == "heldout4":
+        from items_heldout4 import RAW as raw
     else:
         raw = RAW
     out, cat = [], ""

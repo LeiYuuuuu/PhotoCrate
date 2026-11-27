@@ -275,7 +275,7 @@ if __name__ == "__main__":
     ap.add_argument("--prompt", default="short", choices=("short", "full"))
     ap.add_argument("--base", default="http://127.0.0.1:1234/v1")
     ap.add_argument("--photos", default="")
-    ap.add_argument("--set", default="dev", choices=("dev", "heldout", "heldout2", "heldout3"))
+    ap.add_argument("--set", default="dev", choices=("dev", "heldout", "heldout2", "heldout3", "heldout4"))
     ap.add_argument("--vision", action="store_true", help="修复题附带缩略图")
     a = ap.parse_args()
     if a.what == "report":

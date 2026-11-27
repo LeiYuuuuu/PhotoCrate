@@ -18,8 +18,14 @@
 - 亮部、暗部分别染不同颜色（以前几乎只学到“亮暖暗冷”一种）；“不要带紫色”这类去偏色的说法；
 - 局部补“只留一种颜色其余黑白”“腮红口红”；每个意境多用一句说法。
 
+第五版（heldout3 只看了分类分数：复合、否定、风格最弱；按开发集里这三类错题的“种类”补，heldout3 仍封存，新留出题是 heldout4）：
+- 否定：新增“别变暗 / 颜色别变淡 / 别发软”三种提醒；意境 + 例外从“随机挑一个、多半没影响就扔掉”改成挑真的会改变参数的（第四版只剩 52 条）；
+- 复合：拼接多到 4 件事，加不带标点的连写（“压高光提阴影”）；意境 + 再加一件事；风格 + 一件事放宽限量；
+- 风格：让老师列一批有名字的风格 / 色调（XX 风、XX 感、年代、胶卷、画风……），和意境一样投票定参数。
+  以前不认识的风格名，模型多半给同一组“偏暗偏冷加对比”。
+
 不用 Claude / GPT / Gemini 的输出；不含测评题（开发集和留出集都比对，意境题连核心词都不许出现）。
-可中断续跑：各阶段结果追加在 userdata/retouch_train/data4/（1–16 步从 data3 复制）。
+可中断续跑：各阶段结果追加在 userdata/retouch_train/data5/（1–20 步从 data4 复制）。
 
   gen_data.py [分钟数]
 """
@@ -49,7 +55,7 @@ from photocrate.assist.photo import PhotoStats, analyze  # noqa: E402
 from photocrate.assist.text import normalize, similarity  # noqa: E402
 from photocrate.edit import adjust  # noqa: E402
 
-OUT = ROOT / "userdata" / "retouch_train" / "data4"
+OUT = ROOT / "userdata" / "retouch_train" / "data5"
 OLD = ROOT / "userdata" / "retouch_train" / "data"
 BASE, MODEL = "http://127.0.0.1:1234/v1", "qwen3.5-4b"
 WORKERS = 4
@@ -114,7 +120,7 @@ def pick_schema(letters):
 # ---------------------------------------------------------------------------
 # 防止和测评题撞车
 # ---------------------------------------------------------------------------
-EVAL = [(c, normalize(q)) for w in ("dev", "heldout", "heldout2", "heldout3") for c, q, _ in items_mod.load(w)]
+EVAL = [(c, normalize(q)) for w in ("dev", "heldout", "heldout2", "heldout3", "heldout4") for c, q, _ in items_mod.load(w)]
 _COMMON = ("的感觉", "的氛围", "的气氛", "的意境", "的样子", "一点", "看起来", "想要", "像", "不要", "照片", "画面", "颜色", "整体", "稍微", "那种",
            "氛围", "一样", "风格", "色调", "感觉", "看着", "有点", "很", "的", "了", "那么重", "最后", "时候", "得")
 
@@ -246,7 +252,9 @@ KEEP = {  # 说明文字、检查项、和哪些事冲突
     "sh>": ("暗部不死黑", "sh[-6,60]", {"shadows"}), "bright<": ("不变亮", "bright<=", {"bright", "highlights", "shadows", "skin", "clear"}),
     "bright~": ("亮度不变", "bright~", {"bright", "shadows", "highlights", "clear", "fade"}), "skin~": ("肤色不变", "skin_C[-6,6]", {"skin", "skin_yellow", "rosy", "warm", "tint", "mono"}),
     "skin_b>": ("肤色保持暖", "skin_b>=", {"skin", "skin_yellow", "rosy"}), "tint>": ("不偏绿", "sh_tint>=", {"tint", "sh_tone"}), "tint<": ("不偏紫不偏粉", "tint<=", {"tint"}), "contrast<": ("对比不更强", "contrast<=", {"contrast", "clear", "fade"}),
-    "vignette": ("不加暗角", "vignette>=", {"vignette"}), "grain": ("不加颗粒", "grain<=", {"grain", "noise"}), "fade": ("不发灰", "black<=", {"fade", "shadows", "clear"})}
+    "vignette": ("不加暗角", "vignette>=", {"vignette"}), "grain": ("不加颗粒", "grain<=", {"grain", "noise"}), "fade": ("不发灰", "black<=", {"fade", "shadows", "clear"}),
+    "bright>": ("不变暗", "bright>=", {"bright", "shadows", "highlights", "vignette"}), "sat>": ("颜色不变淡", "sat>=", {"sat", "mono", "fade"}),
+    "contrast>": ("不发软、不变平", "contrast>=", {"contrast", "fade", "clear"})}
 KEEP_TEXT = {
     "sat~": ["颜色别动", "饱和度不变", "别动饱和度", "颜色浓淡保持原样", "颜色不要变"], "sat<": ["颜色别更艳", "别太艳", "颜色不要变浓", "饱和度别上去", "别弄得太鲜艳"],
     "warm~": ["冷暖别动", "色温不变", "色温保持原样", "别改色温", "不要动冷暖"], "warm<": ["别偏黄", "不要发黄", "别弄得黄黄的", "不要太暖"],
@@ -255,7 +263,9 @@ KEEP_TEXT = {
     "bright~": ["亮度不变", "亮度别动", "明暗保持原样"], "skin~": ["肤色别动", "皮肤别变", "人的肤色保持原样", "别影响肤色"],
     "tint>": ["别偏绿", "不要发绿", "别弄得绿绿的"], "tint<": ["别偏紫", "不要发粉", "别偏洋红"],
     "skin_b>": ["肤色还是要暖的", "皮肤别跟着变冷", "人脸别发青"], "contrast<": ["对比别更强", "反差别变大", "别太硬"],
-    "vignette": ["不要暗角", "四周别压暗", "别加暗角"], "grain": ["不要颗粒", "别加颗粒", "颗粒就不要了"], "fade": ["别发灰", "黑的地方别发灰", "不要褪色"]}
+    "vignette": ["不要暗角", "四周别压暗", "别加暗角"], "grain": ["不要颗粒", "别加颗粒", "颗粒就不要了"], "fade": ["别发灰", "黑的地方别发灰", "不要褪色"],
+    "bright>": ["别太暗", "别变暗", "亮度别往下掉", "别弄得黑乎乎的"], "sat>": ["颜色别变淡", "别把颜色弄没了", "颜色别褪", "别太素"],
+    "contrast>": ["别发软", "别变平", "层次别丢", "别弄得灰蒙蒙软塌塌"]}
 
 
 def to_items(d):
@@ -747,6 +757,18 @@ def list_moods(j):
     return clean(chat(p, arr(20, 30), temp=0.9, max_tokens=900), 2, 16)
 
 
+LOOK_CATS = ["网上流行的修图风格", "胶卷和老相机拍出来的味道", "年代感", "电影和电视剧的调色", "动漫、游戏和插画的画风", "绘画和艺术流派",
+             "各个国家、城市、地方的照片风格", "两种颜色搭配出来的色调", "时尚杂志和广告大片", "人像的肤色和妆感", "夜景、霓虹和灯光",
+             "不同味道的黑白照片", "季节和天气的调色", "美食和商品照的调色", "亚文化、音乐和街头", "婚纱、写真和证件照", "旅行和风光摄影"]
+
+
+def list_looks(j):
+    kind = ["2 到 6 个字、带“风、感、调、色、味、系”这类字的风格名", "4 到 12 个字、修图时会说的“XX那种色调 / XX的味道”"][j["k"]]
+    p = (f"列出 30 个和“{j['cat']}”有关、普通人修图时会说的有名字的风格或色调，要求是{kind}，彼此不同，大家一听就知道大概是什么颜色。"
+         "不要写人名、作品名。输出 JSON：{\"s\":[...]}")
+    return clean(chat(p, arr(20, 30), temp=0.9, max_tokens=900), 2, 16)
+
+
 DIMS = {
     "bright": ("明暗", [(-1, "更暗"), (0, "差不多"), (1, "更亮")], {"exposure", "shadows"}),
     "contrast": ("明暗反差", [(-1, "更柔、反差更小"), (0, "差不多"), (1, "更硬朗、反差更大")], {"contrast"}),
@@ -912,7 +934,7 @@ def main(minutes: float):
     def until(f):
         return t0 + minutes * 60 * f
     # ---- 老师写 -----------------------------------------------------------
-    for f in OUT.parent.joinpath("data3").glob("*_*.jsonl"):          # 1–16 步的结果接着用
+    for f in OUT.parent.joinpath("data4").glob("*_*.jsonl"):          # 1–20 步的结果接着用
         if not (OUT / f.name).exists():
             (OUT / f.name).write_bytes(f.read_bytes())
     sg = pmap(write_single, list(single_jobs()), OUT / "1_single.jsonl", until(0.2))
@@ -938,7 +960,7 @@ def main(minutes: float):
     if len(names) < 300:
         raise SystemExit("概念太少，停止（不往下训练）")
     had = [json.loads(x)["mood"] for x in (OUT / "6_votes.jsonl").read_text(encoding="utf-8").splitlines()]
-    names = [s for s in had if not leaks(s, True)] + [s for s in names if s not in set(had)][:300]
+    names = [s for s in had if not leaks(s, True)]                # 第五版不再加意境，时间留给风格名
     mv_ = pmap(vote_mood, [{"id": "m" + s, "mood": s} for s in names], OUT / "6_votes.jsonl", until(0.9))
     mt = pmap(write_mood, [{"id": r["id"], "mood": r["mood"], "votes": r["votes"], "direct": r["direct"]} for r in mv_], OUT / "7_mood_text.jsonl", until(0.97))
     loc = pmap(write_local, [{"id": f"o{k}{i}", "kind": k} for k in LOCAL_KINDS for i in range(5)], OUT / "8_local.jsonl", end)
@@ -976,6 +998,19 @@ def main(minutes: float):
     dv = [r for r in pmap(verify_single, [{"id": f"{r['id']}_{i}", "q": s, "m": r["m"]} for r in dw for i, s in enumerate(r["s"]) if text_ok(s, r["m"])],
                           OUT / "20_degree_ok.jsonl", end) if r["ok"]]
     print("程度：认出", len(dv), dict(Counter(r["m"]["lv"] for r in dv)), flush=True)
+    lk = pmap(list_looks, [{"id": f"s{i}_{k}", "cat": c, "k": k} for i, c in enumerate(LOOK_CATS) for k in range(2)], OUT / "21_looks.jsonl", end)
+    style_words = [w for st_ in effects.STYLES for w in st_.words if len(w) >= 2]
+    had_moods = {r["mood"] for r in mv_}
+    looks = []
+    for r in lk:
+        for s in r["s"]:
+            if (not re.search(r"[A-Za-z0-9]", s) and not leaks(s, True) and s not in looks and s not in had_moods
+                    and not any(w in s for w in style_words)):
+                looks.append(s)
+    rng.shuffle(looks)
+    print("风格名", len(looks), flush=True)
+    lv_ = pmap(vote_mood, [{"id": "m" + s, "mood": s} for s in looks[:420]], OUT / "22_look_votes.jsonl", end)
+    lt = pmap(write_mood, [{"id": r["id"], "mood": r["mood"], "votes": r["votes"], "direct": r["direct"]} for r in lv_], OUT / "23_look_text.jsonl", end)
 
     # ---- 拼样本 -----------------------------------------------------------
     data, seen, drop = [], set(), Counter()
@@ -1028,11 +1063,11 @@ def main(minutes: float):
             drop["色卡核对不过 split"] += 1
             continue
         put(q, reply, to_items(e), src="split")
-    join = ["，", "，", "，再", "，然后", "，同时", "，另外", "、", " "]
+    join = ["，", "，", "，再", "，然后", "，同时", "，另外", "、", " ", "", ""]
     but = ["，但是", "，但", "，不过", "，", "，只是"]
     keys = sorted(bank)
-    for _ in range(4200):                                         # 拼接：两三件事，有时带“别动”
-        k = rng.choices([1, 2, 3], [0.25, 0.4, 0.35])[0]
+    for _ in range(6000):                                         # 拼接：两到四件事，有时带“别动”
+        k = rng.choices([1, 2, 3, 4], [0.2, 0.35, 0.3, 0.15])[0]
         pk = rng.sample(keys, k)
         ids = [a for a, _ in pk]
         if len(set(ids)) < k or any(frozenset((a, b)) in _BAD for a in ids for b in ids if a != b):
@@ -1051,7 +1086,10 @@ def main(minutes: float):
             continue
         q = fr[0][0]
         for z in fr[1:]:
-            q += rng.choice(join) + z[0]
+            j_ = rng.choice(join)
+            if not j_ and (len(z[0]) > 6 or len(q) > 10 or re.search("[，。、！？ ]$", q)):   # 连写只用在短说法之间（“压高光提阴影”）
+                j_ = "，"
+            q += j_ + z[0]
         for x in ks:
             t = rng.choice(ktext[x])
             q = q + rng.choice(but) + t if rng.random() < 0.85 else t + "，" + q
@@ -1062,7 +1100,8 @@ def main(minutes: float):
                     not MOVES[m["a"]].must or re.search(MOVES[m["a"]].must, s) for m in r["mv"]):
                 put_moves(s, r["mv"], r["keep"], src="multi")
     # 风格、风格 + 例外 / 再加一点
-    exc = {"tint>": "tint", "tint<": "tint", "vignette": "vignette", "grain": "grain", "fade": "fade", "warm<": "warm", "warm>": "warm", "hi<": "hi", "sat<": "sat", "sh>": "sh", "contrast<": "contrast"}
+    exc = {"tint>": "tint", "tint<": "tint", "vignette": "vignette", "grain": "grain", "fade": "fade", "warm<": "warm", "warm>": "warm", "hi<": "hi", "sat<": "sat", "sh>": "sh", "contrast<": "contrast",
+           "bright>": "bright", "sat>": "sat", "contrast>": "contrast", "bright<": "bright", "skin~": "skin"}
     for st_ in effects.STYLES:
         d = style_params(st_)
         for w in [w for w in st_.words if len(w) >= 2]:
@@ -1078,7 +1117,7 @@ def main(minutes: float):
                     continue
                 q = rng.choice(["{}", "{}的感觉", "调成{}", "要{}"]).format(w) + rng.choice(but) + rng.choice(ktext[k])
                 put(q, f"{st_.name}，{KEEP[k][0]}", to_items({a: b for a, b in e.items() if b}), src="style-")
-            for _ in range(4):
+            for _ in range(8):
                 key = rng.choice(keys)
                 c = [z for z in bank[key] if len(z[0]) <= 9 and z[1]["form"] == "想要" and z[1]["a"] not in ("mono", "hi_tone", "sh_tone")]
                 if c:
@@ -1089,7 +1128,7 @@ def main(minutes: float):
     # 意境
     sigs = Counter()
     style_words = [w for st_ in effects.STYLES for w in st_.words if len(w) >= 2]
-    for r in mt:
+    for r in mt + lt:                                             # 风格名（第五版）和意境一样处理
         if any(w in r["mood"] for w in style_words):              # 有固定配方的风格不从意境里学，免得两边打架
             drop["意境里的风格词"] += 1
             continue
@@ -1108,12 +1147,31 @@ def main(minutes: float):
             put(s, "按这种感觉调整体色调", its, st=rand_stats(rng) if rng.random() < 0.2 else None, src="mood", mood=True)
         put(rng.choice(["{}", "{}的感觉", "想要{}那种氛围", "看起来{}一点", "有点{}", "像{}一样"] if len(r["mood"]) <= 4 else
                        ["{}", "{}的感觉", "想要{}那种氛围", "像{}"]).format(r["mood"]), "按这种感觉调整体色调", its, src="mood", mood=True)
-        if rng.random() < 0.6:
-            k = rng.choice(list(exc))
+        ks, n_ex = list(exc), 0                                   # 例外只挑真的会改变参数的，最多两条
+        rng.shuffle(ks)
+        for k in ks:
+            if n_ex >= 2:
+                break
+            if KEEP[k][2] & {"skin"} and not any(x.startswith("hsl:") or x in ("temp", "tint", "saturation", "vibrance") for x in d):
+                continue
             e = fit(d, [k], [])
             if e and to_items(e) != its:
-                put(f"{r['mood']}的感觉{rng.choice(but)}{rng.choice(ktext[k])}", "按这种感觉调整体色调，" + KEEP[k][0],
+                n_ex += 1
+                w = rng.choice(["{}的感觉", "{}", "要{}", "调成{}那样", "{}一点"]).format(r["mood"])
+                t = rng.choice(ktext[k])
+                put(w + rng.choice(but) + t if rng.random() < 0.8 else t + "，" + w, "按这种感觉调整体色调，" + KEEP[k][0],
                     to_items({a: b for a, b in e.items() if b}), src="mood-", mood=True)
+        if rng.random() < 0.5:                                    # 意境 + 再加一件事（方向和意境打架的不要）
+            key = rng.choice(keys)
+            c = [z for z in bank[key] if len(z[0]) <= 9 and z[1]["form"] == "想要" and z[1]["a"] not in ("mono", "hi_tone", "sh_tone")]
+            if c:
+                z = rng.choice(c)
+                mp = move_params([z[1]])
+                if not any(isinstance(v, (int, float)) and isinstance(d.get(a), (int, float)) and v * d[a] < 0 for a, v in mp.items()):
+                    e = fit(add(dict(d), mp), [], toks([z[1]]))
+                    if e:
+                        put(f"{r['mood']}{rng.choice(['，', '，再', '，然后', '，还要', '，顺便'])}{z[0]}", f"按这种感觉调整体色调，{nm(z[1])}",
+                            to_items({a: b for a, b in e.items() if b}), src="mood+", mood=True)
     # 局部 / 非调色
     n_local = Counter()
     for r in loc:
@@ -1164,7 +1222,7 @@ def main(minutes: float):
         raise SystemExit(f"训练数据只有 {len(data)} 条，停止（不往下训练）")
     rng.shuffle(data)
     print("拼接里带提醒的", sum(x["src"] == "compose" and any(t in x["q"] for v in ktext.values() for t in v) for x in data), flush=True)
-    cap, cnt, kept = {"style-": 900, "style+": 300, "style": 450, "none": 520}, Counter(), []
+    cap, cnt, kept = {"style-": 900, "style+": 650, "style": 450, "none": 520, "mood+": 700}, Counter(), []
     for x in data:
         cnt[x["src"]] += 1
         if cnt[x["src"]] <= cap.get(x["src"], 10 ** 9):

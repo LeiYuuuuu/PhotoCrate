@@ -194,7 +194,7 @@ if __name__ == "__main__":
     ap.add_argument("--ckpt", action="store_true", default=True)
     ap.add_argument("--name", default="")
     ap.add_argument("--adapter", default="")
-    ap.add_argument("--set", default="dev", choices=("dev", "heldout", "heldout2", "heldout3"))
+    ap.add_argument("--set", default="dev", choices=("dev", "heldout", "heldout2", "heldout3", "heldout4"))
     ap.add_argument("--base", default=BASE)
     ap.add_argument("--no-repair", action="store_true")
     ap.add_argument("--seed", type=int, default=1)
